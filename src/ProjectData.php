@@ -223,22 +223,47 @@ class ProjectData
         if ($owner) {
             $p->setRoles($owner->getRoles());
         }
-        $p->setEnvString('');
+        $project_env = '';
         if ($node->hasField('field_environment_variables') && !$node->get('field_environment_variables')->isEmpty()) {
-            $p->setEnvString($node->get('field_environment_variables')->first()->getString());
+            $project_env = (string) $node->get('field_environment_variables')->first()->getString();
         }
-        if (!$p->getEnvString()) {
-            $team = $node->getTeam();
-            if ($team instanceof TeamNode) {
-                $new_env_string = '';
-                foreach ($team->getEnvironmentVariables() as $key => $value) {
-                    $new_env_string .= $key . '=' . $value . "\n";
-                }
-                if ($new_env_string) {
-                    $p->setEnvString($new_env_string);
-                }
+        $team = $node->getTeam();
+        $team_env = $team instanceof TeamNode ? $team->getEnvironmentVariables() : [];
+        $p->setEnvString(self::mergeEnv($project_env, $team_env));
+        return $p;
+    }
+
+    /**
+     * Merge the variables of the team into the ones from the project.
+     *
+     * A team variable that is also set on the project is left out completely,
+     * instead of relying on the order of the lines. This is because the consumers
+     * do not agree on which one wins if a variable is there twice: The runner uses
+     * the first one, while ::getEnvArray uses the last one.
+     *
+     * @param string $project_env
+     *   The variables of the project, one per line.
+     * @param array<string, string> $team_env
+     *   The variables of the team, keyed by name.
+     *
+     * @return string
+     *   The merged variables, one per line.
+     */
+    private static function mergeEnv(string $project_env, array $team_env) : string
+    {
+        $lines = [];
+        foreach (preg_split('/\r\n|\r|\n/', $project_env) ?: [] as $line) {
+            if (trim($line) === '') {
+                continue;
+            }
+            $lines[] = $line;
+            if (strpos($line, '=') !== false) {
+                unset($team_env[trim(explode('=', $line, 2)[0])]);
             }
         }
-        return $p;
+        foreach ($team_env as $key => $value) {
+            $lines[] = $key . '=' . $value;
+        }
+        return implode("\n", $lines);
     }
 }

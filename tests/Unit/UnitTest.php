@@ -2,11 +2,19 @@
 
 namespace Violinist\ProjectData\Tests\Unit;
 
+use Drupal\violinist_teams\TeamNode;
 use PHPUnit\Framework\TestCase;
 use Violinist\ProjectData\ProjectData;
 
 class UnitTest extends TestCase
 {
+    public static function setUpBeforeClass() : void
+    {
+        if (!class_exists(TeamNode::class)) {
+            class_alias(DummyTeamNode::class, TeamNode::class);
+        }
+    }
+
     public function testCustomPrMessage()
     {
         $data = new ProjectData();
@@ -89,5 +97,39 @@ class UnitTest extends TestCase
         $node->set('field_environment_variables', 'FOO=bar');
         $data = ProjectData::fromNode($node);
         self::assertEquals(['FOO' => 'bar'], $data->getEnvArray());
+    }
+
+    /**
+     * Test that team variables are kept, but can be overridden in the project.
+     *
+     * @dataProvider mergedEnvProvider
+     */
+    public function testFromNodeWithTeamEnv(?string $project_env, array $team_env, string $expected)
+    {
+        $team = new DummyTeamNode();
+        $team->setEnvironmentVariables($team_env);
+        $node = new DummyNode();
+        $node->set('field_pull_request_template', 'template');
+        if ($project_env !== null) {
+            $node->set('field_environment_variables', $project_env);
+        }
+        $node->set('team', $team);
+        self::assertSame($expected, ProjectData::fromNode($node)->getEnvString());
+    }
+
+    public static function mergedEnvProvider() : array
+    {
+        $auth = 'COMPOSER_AUTH={"github-oauth":{"github.com":"token=1"}}';
+        return [
+            'nothing set' => [null, [], ''],
+            'only team' => [null, ['A' => '1', 'B' => '2'], "A=1\nB=2"],
+            'only project' => ['A=1', [], 'A=1'],
+            'different variables' => [$auth, ['A' => '1'], $auth . "\nA=1"],
+            'project overrides one' => ['B=3', ['A' => '1', 'B' => '2'], "B=3\nA=1"],
+            'project overrides with empty value' => ['B=', ['A' => '1', 'B' => '2'], "B=\nA=1"],
+            'windows newlines and blank lines' => ["B=3\r\n\r\nC=4\r\n", ['A' => '1', 'C' => '2'], "B=3\nC=4\nA=1"],
+            'similar names are not overridden' => ['AB=3', ['A' => '1'], "AB=3\nA=1"],
+            'only blank lines in project' => ["\n", ['A' => '1'], 'A=1'],
+        ];
     }
 }
