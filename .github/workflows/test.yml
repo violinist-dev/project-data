@@ -3,6 +3,11 @@ on:
   - push
   - pull_request
 
+# Some of the dev dependencies only exist in versions with known security
+# advisories. They are only used for running the tests here.
+env:
+  COMPOSER_POLICY_ADVISORIES_BLOCK: 0
+
 jobs:
   test:
     name: Run tests
