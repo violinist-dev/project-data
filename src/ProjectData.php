@@ -64,14 +64,29 @@ class ProjectData
         return $this->envString;
     }
 
+    /**
+     * Get the variables as an array, parsed as a dotenv file.
+     *
+     * If something in there is not valid in a dotenv file, only the lines that
+     * are not valid are skipped. So one bad line, for example from the team, does
+     * not make us lose all of the other variables.
+     */
     public function getEnvArray() : array
     {
-        $env = $this->getEnvString();
+        $env = (string) $this->getEnvString();
         $dotenv_data = new Dotenv();
         try {
             return $dotenv_data->parse($env);
         } catch (\Throwable $e) {
-            return [];
+            $variables = [];
+            foreach (self::splitLines($env) as $line) {
+                try {
+                    $variables = array_replace($variables, $dotenv_data->parse($line));
+                } catch (\Throwable $e) {
+                    continue;
+                }
+            }
+            return $variables;
         }
     }
 
@@ -241,6 +256,10 @@ class ProjectData
      * do not agree on which one wins if a variable is there twice: The runner uses
      * the first one, while ::getEnvArray uses the last one.
      *
+     * The variables of the project are kept exactly as they were written. Note
+     * that values spanning several lines are not supported by the runner. Here,
+     * a line inside of such a value counts as a variable if it looks like one.
+     *
      * @param string $project_env
      *   The variables of the project, one per line.
      * @param array<string, string> $team_env
@@ -251,19 +270,31 @@ class ProjectData
      */
     private static function mergeEnv(string $project_env, array $team_env) : string
     {
-        $lines = [];
-        foreach (preg_split('/\r\n|\r|\n/', $project_env) ?: [] as $line) {
-            if (trim($line) === '') {
+        foreach (self::splitLines($project_env) as $line) {
+            if (strpos($line, '=') === false) {
                 continue;
             }
-            $lines[] = $line;
-            if (strpos($line, '=') !== false) {
-                unset($team_env[trim(explode('=', $line, 2)[0])]);
-            }
+            // The runner does not support "export" in front of the name. So a line
+            // like that does not override the variable from the team.
+            unset($team_env[trim(explode('=', $line, 2)[0])]);
         }
+        $merged = $project_env;
         foreach ($team_env as $key => $value) {
-            $lines[] = $key . '=' . $value;
+            if ($merged !== '' && !in_array(substr($merged, -1), ["\n", "\r"], true)) {
+                $merged .= "\n";
+            }
+            $merged .= $key . '=' . $value;
         }
-        return implode("\n", $lines);
+        return $merged;
+    }
+
+    /**
+     * Split into lines, the same way as the runner does it.
+     *
+     * @return string[]
+     */
+    private static function splitLines(string $env) : array
+    {
+        return preg_split('/\r\n|\n|\r/', $env) ?: [];
     }
 }

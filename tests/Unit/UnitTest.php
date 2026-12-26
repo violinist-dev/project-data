@@ -127,9 +127,61 @@ class UnitTest extends TestCase
             'different variables' => [$auth, ['A' => '1'], $auth . "\nA=1"],
             'project overrides one' => ['B=3', ['A' => '1', 'B' => '2'], "B=3\nA=1"],
             'project overrides with empty value' => ['B=', ['A' => '1', 'B' => '2'], "B=\nA=1"],
-            'windows newlines and blank lines' => ["B=3\r\n\r\nC=4\r\n", ['A' => '1', 'C' => '2'], "B=3\nC=4\nA=1"],
+            'windows newlines and blank lines' => [
+                "B=3\r\n\r\nC=4\r\n",
+                ['A' => '1', 'C' => '2'],
+                "B=3\r\n\r\nC=4\r\nA=1",
+            ],
             'similar names are not overridden' => ['AB=3', ['A' => '1'], "AB=3\nA=1"],
-            'only blank lines in project' => ["\n", ['A' => '1'], 'A=1'],
+            'only blank lines in project' => ["\n", ['A' => '1'], "\nA=1"],
+            'project is not changed without a team' => ["\nB=3\r\n\n", [], "\nB=3\r\n\n"],
+            'export does not override' => ['export B=3', ['B' => '2'], "export B=3\nB=2"],
+            'commented out in project' => ["#B=3\n# B=4", ['B' => '2'], "#B=3\n# B=4\nB=2"],
+            'blank lines in a quoted value' => ["KEY=\"a\n\nb\"", ['A' => '1'], "KEY=\"a\n\nb\"\nA=1"],
         ];
+    }
+
+    /**
+     * Test that one bad team variable does not affect the other variables.
+     *
+     * @dataProvider invalidDotenvProvider
+     */
+    public function testEnvArrayWithInvalidTeamVariable(string $name, string $value)
+    {
+        $team = new DummyTeamNode();
+        $team->setEnvironmentVariables([$name => $value, 'LAST' => '1']);
+        $node = new DummyNode();
+        $node->set('field_pull_request_template', 'template');
+        $node->set('field_environment_variables', "FOO=first\nexport BAR=2\nFOO=bar");
+        $node->set('team', $team);
+        $data = ProjectData::fromNode($node);
+        self::assertSame(['FOO' => 'bar', 'BAR' => '2', 'LAST' => '1'], $data->getEnvArray());
+        self::assertStringContainsString($name . '=' . $value, $data->getEnvString());
+    }
+
+    public static function invalidDotenvProvider() : array
+    {
+        return [
+            'spaces in value' => ['OPTS', '-d memory_limit=1G -v'],
+            'unclosed command' => ['P', 'a$(b'],
+            'json with spaces' => ['COMPOSER_AUTH', '{"github-oauth": {"github.com": "token"}}'],
+            'hyphen in name' => ['MY-VAR', '1'],
+        ];
+    }
+
+    public function testEnvArrayExportDoesNotOverride()
+    {
+        $team = new DummyTeamNode();
+        $team->setEnvironmentVariables(['B' => '2']);
+        $node = new DummyNode();
+        $node->set('field_pull_request_template', 'template');
+        $node->set('field_environment_variables', 'export B=3');
+        $node->set('team', $team);
+        self::assertSame(['B' => '2'], ProjectData::fromNode($node)->getEnvArray());
+    }
+
+    public function testEnvArrayWithoutEnv()
+    {
+        self::assertSame([], (new ProjectData())->getEnvArray());
     }
 }
