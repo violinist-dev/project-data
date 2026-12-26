@@ -64,14 +64,29 @@ class ProjectData
         return $this->envString;
     }
 
+    /**
+     * Get the variables as an array, parsed as a dotenv file.
+     *
+     * If something in there is not valid in a dotenv file, only the lines that
+     * are not valid are skipped. So one bad line, for example from the team, does
+     * not make us lose all of the other variables.
+     */
     public function getEnvArray() : array
     {
-        $env = $this->getEnvString();
+        $env = (string) $this->getEnvString();
         $dotenv_data = new Dotenv();
         try {
             return $dotenv_data->parse($env);
         } catch (\Throwable $e) {
-            return [];
+            $variables = [];
+            foreach (self::splitLines($env) as $line) {
+                try {
+                    $variables = array_replace($variables, $dotenv_data->parse($line));
+                } catch (\Throwable $e) {
+                    continue;
+                }
+            }
+            return $variables;
         }
     }
 
@@ -223,22 +238,63 @@ class ProjectData
         if ($owner) {
             $p->setRoles($owner->getRoles());
         }
-        $p->setEnvString('');
+        $project_env = '';
         if ($node->hasField('field_environment_variables') && !$node->get('field_environment_variables')->isEmpty()) {
-            $p->setEnvString($node->get('field_environment_variables')->first()->getString());
+            $project_env = (string) $node->get('field_environment_variables')->first()->getString();
         }
-        if (!$p->getEnvString()) {
-            $team = $node->getTeam();
-            if ($team instanceof TeamNode) {
-                $new_env_string = '';
-                foreach ($team->getEnvironmentVariables() as $key => $value) {
-                    $new_env_string .= $key . '=' . $value . "\n";
-                }
-                if ($new_env_string) {
-                    $p->setEnvString($new_env_string);
-                }
-            }
-        }
+        $team = $node->getTeam();
+        $team_env = $team instanceof TeamNode ? $team->getEnvironmentVariables() : [];
+        $p->setEnvString(self::mergeEnv($project_env, $team_env));
         return $p;
+    }
+
+    /**
+     * Merge the variables of the team into the ones from the project.
+     *
+     * A team variable that is also set on the project is left out completely,
+     * instead of relying on the order of the lines. This is because the consumers
+     * do not agree on which one wins if a variable is there twice: The runner uses
+     * the first one, while ::getEnvArray uses the last one.
+     *
+     * The variables of the project are kept exactly as they were written. Note
+     * that values spanning several lines are not supported by the runner. Here,
+     * a line inside of such a value counts as a variable if it looks like one.
+     *
+     * @param string $project_env
+     *   The variables of the project, one per line.
+     * @param array<string, string> $team_env
+     *   The variables of the team, keyed by name.
+     *
+     * @return string
+     *   The merged variables, one per line.
+     */
+    private static function mergeEnv(string $project_env, array $team_env) : string
+    {
+        foreach (self::splitLines($project_env) as $line) {
+            if (strpos($line, '=') === false) {
+                continue;
+            }
+            // The runner does not support "export" in front of the name. So a line
+            // like that does not override the variable from the team.
+            unset($team_env[trim(explode('=', $line, 2)[0])]);
+        }
+        $merged = $project_env;
+        foreach ($team_env as $key => $value) {
+            if ($merged !== '' && !in_array(substr($merged, -1), ["\n", "\r"], true)) {
+                $merged .= "\n";
+            }
+            $merged .= $key . '=' . $value;
+        }
+        return $merged;
+    }
+
+    /**
+     * Split into lines, the same way as the runner does it.
+     *
+     * @return string[]
+     */
+    private static function splitLines(string $env) : array
+    {
+        return preg_split('/\r\n|\n|\r/', $env) ?: [];
     }
 }
