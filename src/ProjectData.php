@@ -65,11 +65,45 @@ class ProjectData
     }
 
     /**
+     * Get the variables as an array, the same way as the runner reads them.
+     *
+     * There is one variable per line, and the names and values are kept exactly
+     * as they were written. So quotes, "$" and "#" have no special meaning.
+     *
+     * If a variable is there twice, the first one is used. Unless it is empty or
+     * "0", since the runner only skips variables that already have a value.
+     *
+     * @return array<string, string>
+     *   The values, keyed by name. Note that PHP converts a name that is only
+     *   digits to an integer.
+     */
+    public function getEnvVariables() : array
+    {
+        $variables = [];
+        foreach (self::splitLines((string) $this->getEnvString()) as $line) {
+            $parts = explode('=', $line, 2);
+            // A variable without a name can not be exported.
+            if (count($parts) !== 2 || $parts[0] === '') {
+                continue;
+            }
+            if (!empty($variables[$parts[0]])) {
+                continue;
+            }
+            $variables[$parts[0]] = $parts[1];
+        }
+        return $variables;
+    }
+
+    /**
      * Get the variables as an array, parsed as a dotenv file.
      *
      * If something in there is not valid in a dotenv file, only the lines that
      * are not valid are skipped. So one bad line, for example from the team, does
      * not make us lose all of the other variables.
+     *
+     * @deprecated Use ::getEnvVariables instead. This does not give the same
+     *   values as the runner uses. For example, it removes the quotes from JSON
+     *   that is not inside of quotes, and it runs commands inside of "$()".
      */
     public function getEnvArray() : array
     {

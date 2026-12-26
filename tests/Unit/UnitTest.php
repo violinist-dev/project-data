@@ -180,6 +180,54 @@ class UnitTest extends TestCase
         self::assertSame(['B' => '2'], ProjectData::fromNode($node)->getEnvArray());
     }
 
+    /**
+     * Test that the variables are read the same way as in the runner.
+     *
+     * @dataProvider envVariablesProvider
+     */
+    public function testEnvVariables(?string $env, array $expected)
+    {
+        $data = new ProjectData();
+        if ($env !== null) {
+            $data->setEnvString($env);
+        }
+        self::assertSame($expected, $data->getEnvVariables());
+    }
+
+    public static function envVariablesProvider() : array
+    {
+        $json = '{"github-oauth": {"github.com":"token=1"}}';
+        return [
+            'not set' => [null, []],
+            'empty' => ['', []],
+            'json' => ['COMPOSER_AUTH=' . $json, ['COMPOSER_AUTH' => $json]],
+            'quotes are kept' => ["A=\"1\"\nB='2'", ['A' => '"1"', 'B' => "'2'"]],
+            'dollar' => ['A=abc$def', ['A' => 'abc$def']],
+            'command is not run' => ['A=$(echo ran)', ['A' => '$(echo ran)']],
+            'hash in value' => ['A=abc #def', ['A' => 'abc #def']],
+            'spaces are kept' => ['A= two words ', ['A' => ' two words ']],
+            'all kinds of newlines' => ["A=1\r\nB=2\rC=3\n\nD=4\n", ['A' => '1', 'B' => '2', 'C' => '3', 'D' => '4']],
+            'lines without a variable' => ["A\n=1\nB=2", ['B' => '2']],
+            'empty value' => ['A=', ['A' => '']],
+            'first one is used' => ["A=1\nA=2", ['A' => '1']],
+            'first one is empty' => ["A=\nA=2", ['A' => '2']],
+            'first one is 0' => ["A=0\nA=2", ['A' => '2']],
+            'export is not supported' => ['export A=1', ['export A' => '1']],
+            'comments are not supported' => ['# A=1', ['# A' => '1']],
+        ];
+    }
+
+    public function testEnvVariablesFromProjectAndTeam()
+    {
+        $team = new DummyTeamNode();
+        $team->setEnvironmentVariables(['A' => 'team', 'B' => 'team']);
+        $node = new DummyNode();
+        $node->set('field_pull_request_template', 'template');
+        $node->set('field_environment_variables', 'B=project');
+        $node->set('team', $team);
+        self::assertSame(['B' => 'project', 'A' => 'team'], ProjectData::fromNode($node)->getEnvVariables());
+    }
+
     public function testEnvArrayWithoutEnv()
     {
         self::assertSame([], (new ProjectData())->getEnvArray());
